@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# פלט - אל תעלה קבצים שנוצרו
+data/outputs/
+*.html
+*.xlsx
+audit.log
+
+# PDFs אישיים - אל תעלה דוחות נוכחות!
+data/inputs/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/

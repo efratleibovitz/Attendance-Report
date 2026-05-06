@@ -1,15 +1,22 @@
-import pytesseract
-from pdf2image import convert_from_path
 import re
 import os
-from dataclasses import dataclass
 from typing import List
+from dataclasses import dataclass
+import openpyxl
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.utils import get_column_letter
+try:
+    from services.ocr_engine import get_pdf_text
+except ModuleNotFoundError:
+    from ocr_engine import get_pdf_text
 
-# --- 1. הגדרות נתיבים ---
-TESSERACT_EXE = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
-POPPLER_BIN = r'C:\Users\User\Downloads\Release-25.12.0-0\poppler-25.12.0\Library\bin'
+HEADER_FILL = PatternFill("solid", fgColor="4472C4")
+ALT_FILL    = PatternFill("solid", fgColor="D9E1F2")
+THIN_BORDER = Border(
+    left=Side(style="thin"), right=Side(style="thin"),
+    top=Side(style="thin"),  bottom=Side(style="thin")
+)
 
-pytesseract.pytesseract.tesseract_cmd = TESSERACT_EXE
 
 @dataclass
 class AttendanceRow:
@@ -18,116 +25,176 @@ class AttendanceRow:
     end_time: str
     total: str
 
+
 class TransformService:
-    
+
     def identify_report_type(self, text: str) -> str:
-        """מזהה אם זה דוח מסוג A או B"""
-        if "125%" in text or "מקום" in text:
+        content_lines = [l for l in text.splitlines() if l.strip()]
+        pipe_lines = [l for l in content_lines if '|' in l]
+        if content_lines and len(pipe_lines) / len(content_lines) >= 0.4:
+            return "Type_B"
+        keywords_a = ['125%', '150%', 'שבת', 'נ.ע. הנשר', '100%']
+        if any(k in text for k in keywords_a):
             return "Type_A"
         return "Type_B"
 
-
     def extract_rows(self, text: str, doc_type: str) -> List[AttendanceRow]:
         rows = []
-        
-        # 1. נמצא את כל התאריכים בדו"ח
-        # תאריך הוא ה"עוגן" שלנו
-        date_matches = list(re.finditer(r"(\d{1,2}/\d{1,2}/\d{2,4})", text))
-        
-        for i, match in enumerate(date_matches):
-            date_str = match.group(1)
-            start_pos = match.end()
-            
-            # הגדרת הגבול של החיפוש - עד התאריך הבא או עד 300 תווים קדימה
-            end_pos = date_matches[i+1].start() if i+1 < len(date_matches) else start_pos + 300
-            
-            # הקטע של הטקסט ששייך לתאריך הזה
-            chunk = text[start_pos:end_pos]
-            
-            # חילוץ שעות מתוך הקטע
-            times = re.findall(r"(\d{1,2}:\d{2})", chunk)
-            
-            # חילוץ סה"כ (מספר עשרוני שאינו שעה)
-            # מחפש מספר כמו 7.50 או 3.00
-            totals = re.findall(r"(?<![:\d])(\d{1,2}[\.,]\d{2})(?![:\d])", chunk)
-            
-            # ארגון הנתונים לפי סוג הדו"ח
-            if doc_type == "Type_A":
-                # בדו"ח A (גליליון וכו') הסדר הוא בד"כ: כניסה, יציאה, ואז סה"כ
-                start_t = times[0] if len(times) > 0 else ""
-                end_t = times[1] if len(times) > 1 else ""
-                total_val = totals[0] if len(totals) > 0 else ""
-            else:
-                # בדו"ח B (הנשר וכו') הסדר בטקסט לפעמים הפוך (סה"כ מופיע לפני השעות)
-                # לכן ניקח את השעות לפי הסדר שהן מופיעות
-                start_t = times[0] if len(times) > 0 else ""
-                end_t = times[1] if len(times) > 1 else ""
-                total_val = totals[0] if len(totals) > 0 else ""
+        date_matches = list(re.finditer(r"(\d{1,2}[/.]\d{1,2}[/.]\d{2,4})", text))
 
-            # רק אם מצאנו לפחות נתון אחד חוץ מהתאריך, נוסיף את השורה
-            if start_t or end_t or total_val:
+        if doc_type == "Type_A":
+            # חלץ כל זוגות כניסה+יציאה מהטקסט כולו
+            time_pattern = re.compile(r'\b(\d{1,2}[:.][0-5]\d)\b')
+            all_times = [m.group(1).replace('.', ':') for m in time_pattern.finditer(text)
+                         if m.group(1).replace('.', ':') != '00:30']
+
+            entry_times = [t for t in all_times if 5  <= int(t.split(':')[0]) <= 10]
+            exit_times  = [t for t in all_times if 13 <= int(t.split(':')[0]) <= 23]
+
+            # בנה רשימת תאריכים לפי סדר הופעה בטקסט
+            date_list = [m.group(0) for m in re.finditer(r'\d{1,2}[/.]\d{1,2}[/.]\d{2,4}', text)]
+
+            for idx, (entry, exit_) in enumerate(zip(entry_times, exit_times)):
+                date_str = date_list[idx] if idx < len(date_list) else ''
                 rows.append(AttendanceRow(
                     date=date_str,
-                    start_time=start_t,
-                    end_time=end_t,
-                    total=total_val.replace(',', '.')
+                    start_time=entry,
+                    end_time=exit_,
+                    total=''
                 ))
-        
+        else:
+            for i, match in enumerate(date_matches):
+                date_str = match.group(1)
+                start_pos = match.end()
+                end_pos = date_matches[i+1].start() if i+1 < len(date_matches) else start_pos + 600
+                chunk = text[start_pos:end_pos]
+
+                times = re.findall(r"\b(\d{1,2}[:.][0-5]\d)\b", chunk)
+                times = [t.replace('.', ':') for t in times if t != '00:30']
+                totals = re.findall(r"(?<![:.\d])(\d{1,2}[.,]\d{2})(?![:.\d])", chunk)
+
+                start_t   = times[0] if len(times) > 0 else ""
+                end_t     = times[1] if len(times) > 1 else ""
+                total_val = totals[0] if totals else ""
+
+                if start_t and end_t:
+                    rows.append(AttendanceRow(
+                        date=date_str,
+                        start_time=start_t,
+                        end_time=end_t,
+                        total=total_val.replace(',', '.')
+                    ))
         return rows
+
+    def extract_summary(self, text: str, doc_type: str) -> dict:
+        summary = {}
+        if doc_type == "Type_A":
+            # מחפש את מספר הימים
+            m = re.search(r'(\d+)\s+ימים', text)
+            if m:
+                summary['total_days'] = m.group(1)
+            # מחפש את סהכ השעות - המספר הגדול ביותר עם נקודה עשרונית
+            totals = re.findall(r'(?<![:.\d])(\d{2,3}\.\d{2})(?![:.\d])', text)
+            if totals:
+                summary['total_hours'] = max(totals, key=lambda x: float(x))
+        else:
+            m = re.search(r'סה"כ\s+ימי\s+עבודה[:\s]+(\d+)', text)
+            if m:
+                summary['total_days'] = m.group(1)
+            m = re.search(r'שעות\s+([\d.]+)\s*\|', text)
+            if not m:
+                m = re.search(r'([\d.]+)\s+שעות', text)
+            if m:
+                summary['total_hours'] = m.group(1)
+        return summary
+
+    def save_to_xlsx(self, result: dict, output_path: str):
+        rows = result['data']
+        report_type = result['type']
+        summary = result['summary']
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "נתוני נוכחות"
+        ws.sheet_view.rightToLeft = True
+
+        # שורת כותרת
+        ws.merge_cells("A1:D1")
+        title = ws["A1"]
+        title.value = f"דוח נוכחות | סוג: {report_type}"
+        title.font = Font(bold=True, size=13, color="FFFFFF", name="Calibri")
+        title.alignment = Alignment(horizontal="center", vertical="center", readingOrder=2)
+        title.fill = PatternFill("solid", fgColor="1F3864")
+        ws.row_dimensions[1].height = 28
+
+        # שורת כותרות
+        headers = ["תאריך", "כניסה", "יציאה", 'סה"כ', "סוג דוח"]
+        for col, h in enumerate(headers, 1):
+            cell = ws.cell(row=2, column=col, value=h)
+            cell.font = Font(bold=True, color="FFFFFF", name="Calibri")
+            cell.fill = HEADER_FILL
+            cell.alignment = Alignment(horizontal="center", vertical="center", readingOrder=2)
+            cell.border = THIN_BORDER
+        ws.row_dimensions[2].height = 22
+
+        # שורות נתונים
+        for r_idx, row in enumerate(rows, start=3):
+            fill = ALT_FILL if r_idx % 2 == 0 else None
+            for col, val in enumerate([row.date, row.start_time, row.end_time, row.total, report_type], 1):
+                cell = ws.cell(row=r_idx, column=col, value=val)
+                cell.font = Font(name="Calibri")
+                cell.alignment = Alignment(horizontal="center", vertical="center", readingOrder=2)
+                cell.border = THIN_BORDER
+                if fill:
+                    cell.fill = fill
+
+        # שורת סיכום
+        summary_row = len(rows) + 3
+        ws.cell(row=summary_row, column=1, value="סיכום").font = Font(bold=True)
+        ws.cell(row=summary_row, column=2, value=f"ימים: {summary.get('total_days', '')}")
+        ws.cell(row=summary_row, column=3, value=f"שעות: {summary.get('total_hours', '')}")
+
+        for col, width in zip(range(1, 6), [16, 12, 12, 12, 12]):
+            ws.column_dimensions[get_column_letter(col)].width = width
+
+        wb.save(output_path)
 
     def process_file(self, pdf_path: str):
         if not os.path.exists(pdf_path):
             raise FileNotFoundError(f"הקובץ לא נמצא: {pdf_path}")
 
-        # שימוש ב-psm 11 - הכי טוב לטבלאות שהתפרקו
-        pages = convert_from_path(pdf_path, poppler_path=POPPLER_BIN)
-        full_raw_text = ""
-        for page in pages:
-            full_raw_text += pytesseract.image_to_string(page, lang='heb+eng', config='--psm 11')
-        
+        full_raw_text = get_pdf_text(pdf_path)
+
         doc_type = self.identify_report_type(full_raw_text)
         extracted_data = self.extract_rows(full_raw_text, doc_type)
-        
+        summary = self.extract_summary(full_raw_text, doc_type)
+
         return {
             "type": doc_type,
             "data": extracted_data,
+            "summary": summary,
             "raw": full_raw_text
         }
-    
+
 
 if __name__ == "__main__":
     service = TransformService()
-    
-    # הגדרת תיקיית העבודה
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    repo_dir = os.path.join(base_dir, "..", "Repositories")
-    
-    # רשימת הקבצים לעיבוד
+    inputs_dir  = os.path.normpath(os.path.join(base_dir, "..", "data", "inputs"))
+    outputs_dir = os.path.normpath(os.path.join(base_dir, "..", "data", "outputs"))
+    os.makedirs(outputs_dir, exist_ok=True)
     files_to_process = ["a_r_9.pdf", "a_r_25.pdf", "n_r_5_n.pdf", "n_r_10_n.pdf"]
 
     for file_name in files_to_process:
-        path_to_file = os.path.normpath(os.path.join(repo_dir, file_name))
-        output_text_file = os.path.join(base_dir, f"extracted_data_{file_name.replace('.pdf', '.txt')}")
-
+        path_to_file = os.path.join(inputs_dir, file_name)
+        output_xlsx = os.path.join(outputs_dir, f"extracted_data_{file_name.replace('.pdf', '.xlsx')}")
         print(f"\n--- מעבד את הקובץ: {file_name} ---")
-
         try:
             result = service.process_file(path_to_file)
-            
-            with open(output_text_file, "w", encoding="utf-8") as f:
-                f.write(f"--- תוצאות עבור קובץ: {file_name} ---\n")
-                f.write(f"סוג דוח: {result['type']}\n")
-                f.write("-" * 50 + "\n")
-                
-                if not result['data']:
-                    print(f"⚠️ אזהרה: לא נמצאו שורות נתונים בקובץ {file_name}")
-                
-                for row in result['data']:
-                    line = f"תאריך: {row.date} | כניסה: {row.start_time} | יציאה: {row.end_time} | סהכ: {row.total}"
-                    f.write(line + "\n")
-                    print(line)
+            if file_name == "a_r_9.pdf":
+               print(result['raw'])
 
-            print(f"✅ הצלחתי! נמצאו {len(result['data'])} שורות.")
-
+            service.save_to_xlsx(result, output_xlsx)
+            print(f"✅ נשמר: {output_xlsx} ({len(result['data'])} שורות)")
         except Exception as e:
             print(f"❌ שגיאה בעיבוד {file_name}: {e}")

@@ -1,0 +1,27 @@
+# תוצאות ופלט
+data/outputs/
+data/inputs/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# סביבה וירטואלית
+venv/
+.venv/
+env/
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.vscode/
+.idea/
+
+# לוגים
+*.log
+audit.log

@@ -1,0 +1,6 @@
+pytesseract
+PyMuPDF
+Pillow
+numpy
+jinja2
+openpyxl
