@@ -17,6 +17,9 @@ RUN apt-get update && apt-get install -y \
 # שלב 3: הגדרת תיקיית עבודה בתוך ה-container
 WORKDIR /app
 
+# שלב 3.5: הגדרת environment variable ל-Tesseract
+ENV TESSERACT_CMD=/usr/bin/tesseract
+
 # שלב 4: העתקת הפרויקט והתקנתו כ-package
 COPY . .
 RUN pip install --no-cache-dir --trusted-host pypi.org --trusted-host files.pythonhosted.org --upgrade setuptools && \

@@ -125,7 +125,25 @@ TEMPLATE_B = """
 class HTMLRenderer:
     def render(self, rows, summary, output_filename="output.html", report_type="Type_A"):
         template_str = TEMPLATE_A if report_type == "Type_A" else TEMPLATE_B
-        html_content = Template(template_str).render(rows=rows, summary=summary)
+        # המרת datetime.time למחרוזת רק כאן - בנקודת הפלט
+        display_rows = []
+        for row in rows:
+            import datetime
+            fmt_time = lambda t: t.strftime('%H:%M') if isinstance(t, datetime.time) else str(t)
+            display_rows.append({
+                'date': row.date,
+                'day_of_week': row.day_of_week,
+                'location': row.location,
+                'start_time': fmt_time(row.start_time),
+                'end_time': fmt_time(row.end_time),
+                'break_minutes': row.break_minutes,
+                'total_hours': row.total_hours,
+                'h100': row.h100,
+                'h125': row.h125,
+                'h150': row.h150,
+                'shabbat': row.shabbat,
+            })
+        html_content = Template(template_str).render(rows=display_rows, summary=summary)
         with open(output_filename, "w", encoding="utf-8") as f:
             f.write(html_content)
         print(f"✅ Report saved to {output_filename}")

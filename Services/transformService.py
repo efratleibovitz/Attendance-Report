@@ -5,10 +5,11 @@ from dataclasses import dataclass
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
-try:
-    from services.ocr_engine import get_pdf_text
-except ModuleNotFoundError:
-    from ocr_engine import get_pdf_text
+from Entities.rules import PARSER_RULES
+from Entities.exceptions import ClassificationError
+from Entities.logger import get_logger
+
+logger = get_logger(__name__)
 
 HEADER_FILL = PatternFill("solid", fgColor="4472C4")
 ALT_FILL    = PatternFill("solid", fgColor="D9E1F2")
@@ -28,10 +29,23 @@ class AttendanceRow:
 
 class TransformService:
 
+    def __init__(self, ocr_func=None):
+        """מקבל פונקציית OCR כ-dependency - בטסטים מזריקים fake."""
+        if ocr_func is None:
+            try:
+                from services.ocr_engine import get_pdf_text
+            except ModuleNotFoundError:
+                from ocr_engine import get_pdf_text
+            ocr_func = get_pdf_text
+        self._ocr_func = ocr_func
+
     def identify_report_type(self, text: str) -> str:
+        from Entities.exceptions import ClassificationError
         content_lines = [l for l in text.splitlines() if l.strip()]
+        if not content_lines:
+            raise ClassificationError("הטקסט ריק - לא ניתן לסווג את סוג הדוח")
         pipe_lines = [l for l in content_lines if '|' in l]
-        if content_lines and len(pipe_lines) / len(content_lines) >= 0.4:
+        if len(pipe_lines) / len(content_lines) >= 0.4:
             return "Type_B"
         keywords_a = ['125%', '150%', 'שבת', 'נ.ע. הנשר', '100%']
         if any(k in text for k in keywords_a):
@@ -48,8 +62,8 @@ class TransformService:
             all_times = [m.group(1).replace('.', ':') for m in time_pattern.finditer(text)
                          if m.group(1).replace('.', ':') != '00:30']
 
-            entry_times = [t for t in all_times if 5  <= int(t.split(':')[0]) <= 10]
-            exit_times  = [t for t in all_times if 13 <= int(t.split(':')[0]) <= 23]
+            entry_times = [t for t in all_times if PARSER_RULES.min_entry_hour <= int(t.split(':')[0]) <= PARSER_RULES.max_entry_hour]
+            exit_times  = [t for t in all_times if PARSER_RULES.min_exit_hour  <= int(t.split(':')[0]) <= PARSER_RULES.max_exit_hour]
 
             # בנה רשימת תאריכים לפי סדר הופעה בטקסט
             date_list = [m.group(0) for m in re.finditer(r'\d{1,2}[/.]\d{1,2}[/.]\d{2,4}', text)]
@@ -163,7 +177,7 @@ class TransformService:
         if not os.path.exists(pdf_path):
             raise FileNotFoundError(f"הקובץ לא נמצא: {pdf_path}")
 
-        full_raw_text = get_pdf_text(pdf_path)
+        full_raw_text = self._ocr_func(pdf_path)
 
         doc_type = self.identify_report_type(full_raw_text)
         extracted_data = self.extract_rows(full_raw_text, doc_type)
@@ -188,13 +202,10 @@ if __name__ == "__main__":
     for file_name in files_to_process:
         path_to_file = os.path.join(inputs_dir, file_name)
         output_xlsx = os.path.join(outputs_dir, f"extracted_data_{file_name.replace('.pdf', '.xlsx')}")
-        print(f"\n--- מעבד את הקובץ: {file_name} ---")
+        logger.info(f"מעבד את הקובץ: {file_name}")
         try:
             result = service.process_file(path_to_file)
-            if file_name == "a_r_9.pdf":
-               print(result['raw'])
-
             service.save_to_xlsx(result, output_xlsx)
-            print(f"✅ נשמר: {output_xlsx} ({len(result['data'])} שורות)")
+            logger.info(f"נשמר: {output_xlsx} ({len(result['data'])} שורות)")
         except Exception as e:
-            print(f"❌ שגיאה בעיבוד {file_name}: {e}")
+            logger.error(f"שגיאה בעיבוד {file_name}: {e}")

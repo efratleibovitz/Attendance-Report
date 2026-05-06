@@ -1,10 +1,6 @@
 import os
 from datetime import datetime
-
-
-class TransformationError(Exception):
-    """נזרקת כשוולידציה על שורה מומרת נכשלת."""
-    pass
+from Entities.exceptions import TransformationError
 
 
 class ValidatingStrategyDecorator:
@@ -39,11 +35,14 @@ class ValidatingStrategyDecorator:
 
     @staticmethod
     def _validate(row):
-        """מחזיר הודעת שגיאה אם השורה לא תקינה, אחרת None."""
+        import datetime
         try:
-            from datetime import datetime as dt
-            start = dt.strptime(row.start_time.strip(), "%H:%M")
-            end   = dt.strptime(row.end_time.strip(),   "%H:%M")
+            if isinstance(row.start_time, datetime.time):
+                start, end = row.start_time, row.end_time
+            else:
+                from datetime import datetime as dt
+                start = dt.strptime(row.start_time.strip(), "%H:%M").time()
+                end   = dt.strptime(row.end_time.strip(),   "%H:%M").time()
         except ValueError:
             return "שעת כניסה/יציאה לא תקינה"
         if end <= start:

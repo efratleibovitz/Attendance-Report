@@ -6,7 +6,7 @@ import fitz
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
-TESSERACT_EXE = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
+TESSERACT_EXE = os.environ.get('TESSERACT_CMD', r'C:\Program Files\Tesseract-OCR\tesseract.exe')
 if os.path.exists(TESSERACT_EXE):
     pytesseract.pytesseract.tesseract_cmd = TESSERACT_EXE
 

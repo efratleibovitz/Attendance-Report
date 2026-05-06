@@ -1,7 +1,16 @@
 import re
-from datetime import datetime
+import datetime
 from Entities.attendance import AttendanceRow, MonthlySummary
+from Entities.exceptions import ParseError
 from .base_parser import BaseParser
+
+
+def _parse_time(raw: str) -> datetime.time:
+    try:
+        h, m = map(int, raw.replace('.', ':').split(':'))
+        return datetime.time(h, m)
+    except (ValueError, AttributeError):
+        raise ParseError(f"שעה לא תקינה: {raw}")
 
 
 class ParserA(BaseParser):
@@ -12,13 +21,12 @@ class ParserA(BaseParser):
             date_match = re.search(r"(\d{1,2}/\d{1,2}/\d{2,4})", line)
             times = re.findall(r"(\d{1,2}:\d{2})", line)
             if date_match and len(times) >= 2:
-                start_t, end_t = times[0], times[1]
                 try:
-                    s = datetime.strptime(start_t, "%H:%M")
-                    e = datetime.strptime(end_t,   "%H:%M")
-                    total = round((e - s).total_seconds() / 3600, 2)
+                    start_t = _parse_time(times[0])
+                    end_t   = _parse_time(times[1])
+                    total = round(((end_t.hour * 60 + end_t.minute) - (start_t.hour * 60 + start_t.minute)) / 60, 2)
                 except ValueError:
-                    total = 0.0
+                    continue
                 rows.append(AttendanceRow(
                     date=date_match.group(1),
                     day_of_week='',

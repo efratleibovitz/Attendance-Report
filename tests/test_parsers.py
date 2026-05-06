@@ -34,8 +34,9 @@ class TestParserA:
 
     def test_parse_rows_correct_times(self):
         rows, _ = self.parser.parse(SAMPLE_TEXT_A)
-        assert rows[0].start_time == "08:00"
-        assert rows[0].end_time == "16:00"
+        import datetime
+        assert rows[0].start_time == datetime.time(8, 0)
+        assert rows[0].end_time == datetime.time(16, 0)
 
     def test_parse_summary_total_days(self):
         _, summary = self.parser.parse(SAMPLE_TEXT_A)
@@ -64,8 +65,9 @@ class TestParserB:
 
     def test_parse_rows_correct_times(self):
         rows, _ = self.parser.parse(SAMPLE_TEXT_B)
-        assert rows[0].start_time == "8:30"
-        assert rows[0].end_time == "12:00"
+        import datetime
+        assert rows[0].start_time == datetime.time(8, 30)
+        assert rows[0].end_time == datetime.time(12, 0)
 
     def test_parse_summary_total_hours(self):
         _, summary = self.parser.parse(SAMPLE_TEXT_B)

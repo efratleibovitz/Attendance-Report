@@ -4,8 +4,13 @@ import datetime
 import openpyxl
 from strategies.variation_strategy import VariationStrategy
 from strategies.report_strategies import STRATEGY_REGISTRY
+from strategies.transformation_service import TransformationService
+from strategies.observers import AuditObserver
 from renderers.html_renderer import HTMLRenderer
 from Entities.attendance import AttendanceRow, MonthlySummary
+from Entities.logger import get_logger
+
+logger = get_logger(__name__)
 
 BASE_DIR     = os.path.dirname(os.path.abspath(__file__))
 OUTPUTS_DIR  = os.path.join(BASE_DIR, "data", "outputs")
@@ -78,15 +83,18 @@ def process_xlsx_file(xlsx_path):
     variator = VariationStrategy()
     new_rows, new_summary = variator.apply_variation(rows, summary)
 
-    strategy = STRATEGY_REGISTRY.get(report_type)
-    if strategy:
-        new_rows, new_summary = strategy.process(new_rows, new_summary)
+    audit_path = os.path.join(OUTPUTS_DIR, "audit.log")
+    service = TransformationService(
+        strategy_registry=STRATEGY_REGISTRY,
+        observers=[AuditObserver(audit_path)]
+    )
+    new_rows, new_summary = service.transform_report(report_type, new_rows, new_summary)
 
     renderer = HTMLRenderer()
     base_name = os.path.basename(xlsx_path).replace("extracted_data_", "").replace(".xlsx", "")
     output_name = os.path.join(OUTPUTS_DIR, f"{base_name}_converted.html")
     renderer.render(new_rows, new_summary, output_name, report_type)
-    print(f"Done: {output_name}  ({len(new_rows)} rows, type={report_type})")
+    logger.info(f"Done: {output_name} ({len(new_rows)} rows, type={report_type})")
 
 
 if __name__ == "__main__":
